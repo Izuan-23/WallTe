@@ -141,7 +141,16 @@ export default function DashboardPage() {
                 Total Balance
               </span>
               <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/15 backdrop-blur-xs">
-                {data ? `${data.accounts.length} Accounts` : "Loading..."}
+                {data
+                  ? (() => {
+                      const counted = data.accounts.filter(
+                        (a) => a.includeInTotal
+                      ).length;
+                      return counted === data.accounts.length
+                        ? `${data.accounts.length} Accounts`
+                        : `${counted} of ${data.accounts.length} Accounts`;
+                    })()
+                  : "Loading..."}
               </span>
             </div>
 
@@ -235,9 +244,20 @@ export default function DashboardPage() {
                     <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">
                       {acc.name}
                     </p>
-                    <p className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5 truncate">
+                    <p
+                      className={`text-base font-extrabold tabular-nums mt-0.5 truncate ${
+                        acc.includeInTotal
+                          ? "text-slate-900 dark:text-white"
+                          : "text-slate-400 dark:text-slate-500"
+                      }`}
+                    >
                       {formatMYR(acc.balance)}
                     </p>
+                    {!acc.includeInTotal && (
+                      <span className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400">
+                        Not in total
+                      </span>
+                    )}
                   </div>
                 </Link>
               ))}

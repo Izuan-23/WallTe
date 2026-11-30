@@ -59,6 +59,8 @@ export async function PATCH(
     if (body.color !== undefined) data.color = String(body.color);
     if (body.icon !== undefined) data.icon = String(body.icon);
     if (body.isArchived !== undefined) data.isArchived = Boolean(body.isArchived);
+    if (body.includeInTotal !== undefined)
+      data.includeInTotal = Boolean(body.includeInTotal);
 
     const account = await prisma.account.update({
       where: { id: existing.id },

@@ -15,6 +15,7 @@ export interface AccountDTO {
   color: string;
   icon: string;
   isArchived: boolean;
+  includeInTotal: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

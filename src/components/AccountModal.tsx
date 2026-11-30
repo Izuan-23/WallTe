@@ -31,6 +31,7 @@ export function AccountModal() {
   const [balance, setBalance] = useState("0.00");
   const [color, setColor] = useState("#10b981");
   const [icon, setIcon] = useState("landmark");
+  const [includeInTotal, setIncludeInTotal] = useState(true);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,12 +46,14 @@ export function AccountModal() {
       setBalance(editingAccount.balance.toFixed(2));
       setColor(editingAccount.color);
       setIcon(editingAccount.icon);
+      setIncludeInTotal(editingAccount.includeInTotal ?? true);
     } else {
       setName("");
       setType("BANK");
       setBalance("0.00");
       setColor("#10b981");
       setIcon("landmark");
+      setIncludeInTotal(true);
     }
   }, [accountModalOpen, editingAccount]);
 
@@ -86,6 +89,7 @@ export function AccountModal() {
           balance: parsedBal,
           color,
           icon,
+          includeInTotal,
         }),
       });
       const data = await res.json();
@@ -241,6 +245,38 @@ export function AccountModal() {
                 />
               ))}
             </div>
+          </div>
+
+          {/* Include in Total Balance toggle */}
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Include in total balance
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {includeInTotal
+                  ? "This balance counts toward your Total Balance."
+                  : "Still shown in your accounts, but left out of Total Balance."}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={includeInTotal}
+              aria-label="Include in total balance"
+              onClick={() => setIncludeInTotal((v) => !v)}
+              className={`relative shrink-0 w-12 h-7 rounded-full transition-colors cursor-pointer ${
+                includeInTotal
+                  ? "bg-emerald-600"
+                  : "bg-slate-300 dark:bg-slate-700"
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                  includeInTotal ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
           </div>
 
           {error && (

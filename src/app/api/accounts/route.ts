@@ -16,7 +16,9 @@ export async function GET() {
     });
 
     const totalBalance = roundMoney(
-      accounts.reduce((sum, acc) => sum + acc.balance, 0)
+      accounts
+        .filter((acc) => acc.includeInTotal)
+        .reduce((sum, acc) => sum + acc.balance, 0)
     );
 
     return NextResponse.json({ accounts, totalBalance });
@@ -69,6 +71,8 @@ export async function POST(request: NextRequest) {
         balance,
         color: String(body.color || "#10b981"),
         icon: String(body.icon || "wallet"),
+        includeInTotal:
+          body.includeInTotal === undefined ? true : Boolean(body.includeInTotal),
       },
     });
 

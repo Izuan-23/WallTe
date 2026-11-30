@@ -677,7 +677,14 @@ export default function SettingsPage() {
                   <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
                     {acc.name}
                   </p>
-                  <p className="text-[11px] text-slate-500">{acc.type}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {acc.type}
+                    {!acc.includeInTotal && (
+                      <span className="ml-1.5 font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400">
+                        Not in total
+                      </span>
+                    )}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">

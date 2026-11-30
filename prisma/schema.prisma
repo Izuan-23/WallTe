@@ -45,6 +45,7 @@ model Account {
   color             String        @default("#10b981")
   icon              String        @default("wallet")
   isArchived        Boolean       @default(false)
+  includeInTotal    Boolean       @default(true)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 

@@ -16,7 +16,9 @@ export async function GET() {
     });
 
     const totalBalance = roundMoney(
-      accounts.reduce((sum, acc) => sum + acc.balance, 0)
+      accounts
+        .filter((acc) => acc.includeInTotal)
+        .reduce((sum, acc) => sum + acc.balance, 0)
     );
 
     const { start, end } = getDayBounds(new Date());
