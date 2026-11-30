@@ -20,7 +20,6 @@ export async function GET(request: NextRequest) {
     const days = daysParam === 30 ? 30 : 7;
     const month = sp.get("month") || getMonthKey(new Date());
 
-    // 1. Daily Cashflow over last N days (excluding TRANSFER)
     const today = new Date();
     const startRange = new Date(
       today.getFullYear(),
@@ -40,16 +39,48 @@ export async function GET(request: NextRequest) {
       59,
       999
     );
+    const { start: monthStart, end: monthEnd } = getMonthBounds(month);
 
-    const rangeTransactions = await prisma.transaction.findMany({
-      where: {
-        userId: user.id,
-        date: { gte: startRange, lte: endRange },
-        type: { in: ["EXPENSE", "INCOME"] },
-      },
-      select: { amount: true, type: true, date: true },
-    });
+    // Run all 3 independent analytics queries in parallel with narrow selects
+    const [rangeTransactions, monthTransactions, rawBudgets] = await Promise.all([
+      prisma.transaction.findMany({
+        where: {
+          userId: user.id,
+          date: { gte: startRange, lte: endRange },
+          type: { in: ["EXPENSE", "INCOME"] },
+        },
+        select: { amount: true, type: true, date: true },
+      }),
+      prisma.transaction.findMany({
+        where: {
+          userId: user.id,
+          date: { gte: monthStart, lte: monthEnd },
+          type: { in: ["EXPENSE", "INCOME"] },
+        },
+        select: {
+          amount: true,
+          type: true,
+          category: {
+            select: { id: true, name: true, color: true, icon: true, type: true },
+          },
+        },
+      }),
+      prisma.budget.findMany({
+        where: { userId: user.id, month },
+        select: {
+          id: true,
+          categoryId: true,
+          amount: true,
+          month: true,
+          category: {
+            select: { id: true, name: true, color: true, icon: true, type: true },
+          },
+        },
+        orderBy: { amount: "desc" },
+      }),
+    ]);
 
+    // 1. Daily Cashflow over last N days
     const dailyBuckets = new Map<
       string,
       { date: string; label: string; spent: number; bankedIn: number }
@@ -88,21 +119,6 @@ export async function GET(request: NextRequest) {
     const dailyCashflow = Array.from(dailyBuckets.values());
 
     // 2. Selected Month Spending by Category & Monthly Totals
-    const { start: monthStart, end: monthEnd } = getMonthBounds(month);
-
-    const monthTransactions = await prisma.transaction.findMany({
-      where: {
-        userId: user.id,
-        date: { gte: monthStart, lte: monthEnd },
-        type: { in: ["EXPENSE", "INCOME"] },
-      },
-      include: {
-        category: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-      },
-    });
-
     let monthlySpent = 0;
     let monthlyBankedIn = 0;
 
@@ -149,16 +165,6 @@ export async function GET(request: NextRequest) {
       }));
 
     // 3. Monthly Budgets with actual spend
-    const rawBudgets = await prisma.budget.findMany({
-      where: { userId: user.id, month },
-      include: {
-        category: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-      },
-      orderBy: { amount: "desc" },
-    });
-
     const budgets = rawBudgets.map((b) => ({
       id: b.id,
       categoryId: b.categoryId,

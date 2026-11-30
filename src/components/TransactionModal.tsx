@@ -14,8 +14,8 @@ import {
 } from "lucide-react";
 import { useApp } from "./AppProvider";
 import { DynamicIcon } from "@/lib/icons";
-import { formatMYR, toLocalDateTimeInputValue } from "@/lib/format";
-import type { TransactionType } from "@/lib/types";
+import { formatMYR, roundMoney, toLocalDateTimeInputValue } from "@/lib/format";
+import type { TransactionDTO, TransactionType } from "@/lib/types";
 
 const QUICK_AMOUNTS = [5, 10, 20, 50];
 
@@ -27,6 +27,8 @@ export function TransactionModal() {
     editingTx,
     txPreset,
     closeTxModal,
+    optimisticSaveTransaction,
+    optimisticDeleteTransaction,
     triggerRefresh,
     showToast,
   } = useApp();
@@ -84,9 +86,12 @@ export function TransactionModal() {
     }
   }, [txModalOpen, editingTx, txPreset, accounts]);
 
-  // Ensure destination account differs from source when switching to TRANSFER
   useEffect(() => {
-    if (type === "TRANSFER" && accountId && (!toAccountId || toAccountId === accountId)) {
+    if (
+      type === "TRANSFER" &&
+      accountId &&
+      (!toAccountId || toAccountId === accountId)
+    ) {
       const other = accounts.find((a) => a.id !== accountId);
       if (other) setToAccountId(other.id);
     }
@@ -104,47 +109,115 @@ export function TransactionModal() {
     e.preventDefault();
     setError(null);
 
-    const parsedAmount = parseFloat(amount);
+    const parsedAmount = roundMoney(parseFloat(amount));
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setError("Please enter an amount greater than RM 0.00");
       return;
     }
 
-    if (!accountId) {
+    const srcAcc = accounts.find((a) => a.id === accountId);
+    if (!accountId || !srcAcc) {
       setError("Please select an account");
       return;
     }
 
+    const destAcc =
+      type === "TRANSFER"
+        ? accounts.find((a) => a.id === toAccountId) ?? null
+        : null;
     if (type === "TRANSFER") {
-      if (!toAccountId || toAccountId === accountId) {
+      if (!toAccountId || !destAcc || toAccountId === accountId) {
         setError("Choose a different destination account for transfer");
         return;
       }
     }
 
-    setSaving(true);
+    const resolvedMerchant =
+      merchant.trim() ||
+      (type === "TRANSFER"
+        ? "Account Transfer"
+        : type === "INCOME"
+        ? "Bank-In Deposit"
+        : "Expense");
+    const resolvedIsoDate = date
+      ? new Date(date).toISOString()
+      : new Date().toISOString();
+    const resolvedNote = note.trim() || null;
+    const selectedCategory = categoryId
+      ? categories.find((c) => c.id === categoryId) ?? null
+      : null;
+
+    const prevTx = editingTx;
+    const optimisticTx: TransactionDTO = {
+      id: prevTx?.id ?? `temp-${Date.now()}`,
+      amount: parsedAmount,
+      type,
+      merchant: resolvedMerchant,
+      note: resolvedNote,
+      date: resolvedIsoDate,
+      source: prevTx?.source ?? "MANUAL",
+      accountId,
+      toAccountId: type === "TRANSFER" ? toAccountId : null,
+      categoryId: categoryId || null,
+      account: {
+        id: srcAcc.id,
+        name: srcAcc.name,
+        color: srcAcc.color,
+        icon: srcAcc.icon,
+        type: srcAcc.type,
+      },
+      toAccount: destAcc
+        ? {
+            id: destAcc.id,
+            name: destAcc.name,
+            color: destAcc.color,
+            icon: destAcc.icon,
+            type: destAcc.type,
+          }
+        : null,
+      category: selectedCategory
+        ? {
+            id: selectedCategory.id,
+            name: selectedCategory.name,
+            color: selectedCategory.color,
+            icon: selectedCategory.icon,
+            type: selectedCategory.type,
+          }
+        : null,
+    };
+
+    // Optimistically update balances & lists immediately and close modal
+    optimisticSaveTransaction(optimisticTx, prevTx);
+    closeTxModal();
+    showToast(
+      prevTx
+        ? "Transaction updated & balances synced"
+        : `${
+            type === "EXPENSE"
+              ? "Expense"
+              : type === "INCOME"
+              ? "Bank-In"
+              : "Transfer"
+          } of ${formatMYR(parsedAmount)} logged`,
+      "success"
+    );
+
     try {
       const payload = {
         type,
         amount: parsedAmount,
-        merchant:
-          merchant.trim() ||
-          (type === "TRANSFER"
-            ? "Account Transfer"
-            : type === "INCOME"
-            ? "Bank-In Deposit"
-            : "Expense"),
+        merchant: resolvedMerchant,
         accountId,
         toAccountId: type === "TRANSFER" ? toAccountId : null,
         categoryId: categoryId || null,
-        date: date ? new Date(date).toISOString() : new Date().toISOString(),
-        note: note.trim() || null,
+        date: resolvedIsoDate,
+        note: resolvedNote,
       };
 
-      const url = editingTx
-        ? `/api/transactions/${editingTx.id}`
+      const url = prevTx
+        ? `/api/transactions/${prevTx.id}`
         : "/api/transactions";
-      const method = editingTx ? "PATCH" : "POST";
+      const method = prevTx ? "PATCH" : "POST";
 
       const res = await fetch(url, {
         method,
@@ -157,24 +230,15 @@ export function TransactionModal() {
         throw new Error(data.error || "Failed to save transaction");
       }
 
+      triggerRefresh();
+    } catch (err) {
       showToast(
-        editingTx
-          ? "Transaction updated & balances synced"
-          : `${
-              type === "EXPENSE"
-                ? "Expense"
-                : type === "INCOME"
-                ? "Bank-In"
-                : "Transfer"
-            } of ${formatMYR(parsedAmount)} logged`,
-        "success"
+        err instanceof Error
+          ? err.message
+          : "Failed to save transaction — reverted",
+        "error"
       );
       triggerRefresh();
-      closeTxModal();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -185,20 +249,27 @@ export function TransactionModal() {
       return;
     }
 
+    const target = editingTx;
     setSaving(true);
+    optimisticDeleteTransaction(target);
+    closeTxModal();
+    showToast("Transaction deleted & balance restored", "info");
+
     try {
-      const res = await fetch(`/api/transactions/${editingTx.id}`, {
+      const res = await fetch(`/api/transactions/${target.id}`, {
         method: "DELETE",
       });
       if (!res.ok) {
         const data = await res.json();
         throw new Error(data.error || "Failed to delete");
       }
-      showToast("Transaction deleted & balance restored", "info");
       triggerRefresh();
-      closeTxModal();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete");
+      showToast(
+        err instanceof Error ? err.message : "Failed to delete — reverted",
+        "error"
+      );
+      triggerRefresh();
     } finally {
       setSaving(false);
     }
@@ -213,7 +284,7 @@ export function TransactionModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs animate-backdrop-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeTxModal();
       }}
@@ -228,7 +299,7 @@ export function TransactionModal() {
             type="button"
             onClick={closeTxModal}
             aria-label="Close modal"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -272,7 +343,7 @@ export function TransactionModal() {
                     setType(tab.value);
                     setCategoryId("");
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer ${
                     active
                       ? tab.activeClass
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -318,7 +389,7 @@ export function TransactionModal() {
                   key={val}
                   type="button"
                   onClick={() => handleQuickAddAmount(val)}
-                  className="flex-1 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-emerald-400 active:scale-95 transition-all cursor-pointer"
+                  className="flex-1 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-emerald-400 active:scale-95 transition-[transform,border-color] duration-150 cursor-pointer"
                 >
                   +{val}
                 </button>
@@ -339,7 +410,7 @@ export function TransactionModal() {
                     key={acc.id}
                     type="button"
                     onClick={() => setAccountId(acc.id)}
-                    className={`flex items-center gap-2.5 p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                    className={`flex items-center gap-2.5 p-2.5 rounded-2xl border text-left transition-colors duration-150 cursor-pointer ${
                       selected
                         ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-emerald-500"
                         : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
@@ -384,7 +455,7 @@ export function TransactionModal() {
                         key={acc.id}
                         type="button"
                         onClick={() => setToAccountId(acc.id)}
-                        className={`flex items-center gap-2.5 p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                        className={`flex items-center gap-2.5 p-2.5 rounded-2xl border text-left transition-colors duration-150 cursor-pointer ${
                           selected
                             ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-1 ring-indigo-500"
                             : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
@@ -414,7 +485,7 @@ export function TransactionModal() {
             </div>
           )}
 
-          {/* Category Picker (hidden for Transfer unless desired) */}
+          {/* Category Picker */}
           {type !== "TRANSFER" && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -434,18 +505,14 @@ export function TransactionModal() {
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() =>
-                        setCategoryId(selected ? "" : cat.id)
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                      onClick={() => setCategoryId(selected ? "" : cat.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors duration-150 cursor-pointer ${
                         selected
                           ? "border-transparent text-white shadow-sm"
                           : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-300"
                       }`}
                       style={
-                        selected
-                          ? { backgroundColor: cat.color }
-                          : undefined
+                        selected ? { backgroundColor: cat.color } : undefined
                       }
                     >
                       <DynamicIcon
@@ -537,7 +604,7 @@ export function TransactionModal() {
                 type="button"
                 onClick={handleDelete}
                 disabled={saving}
-                className={`px-4 py-3.5 rounded-2xl text-sm font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-4 py-3.5 rounded-2xl text-sm font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   confirmDelete
                     ? "bg-rose-600 text-white"
                     : "bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100"
@@ -551,7 +618,7 @@ export function TransactionModal() {
             <button
               type="submit"
               disabled={saving}
-              className={`flex-1 py-3.5 px-5 rounded-2xl text-sm font-bold text-white shadow-lg transition-all active:scale-[0.98] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer ${accentBg}`}
+              className={`flex-1 py-3.5 px-5 rounded-2xl text-sm font-bold text-white shadow-lg transition-[transform,background-color] duration-150 active:scale-[0.98] disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer ${accentBg}`}
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {editingTx ? "Save Changes" : "Save Transaction"}

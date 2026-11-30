@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useSearchParams } from "next/navigation";
@@ -18,11 +19,22 @@ import {
 import { useApp } from "@/components/AppProvider";
 import { TransactionRow } from "@/components/TransactionRow";
 import {
+  getCachedTransactions,
+  setCachedTransactions,
+} from "@/lib/client-cache";
+import {
   formatMYR,
   formatRelativeDayLabel,
   getDayKey,
 } from "@/lib/format";
 import type { TransactionDTO } from "@/lib/types";
+
+const EMPTY_SUMMARY = {
+  count: 0,
+  totalExpense: 0,
+  totalIncome: 0,
+  net: 0,
+};
 
 function TransactionsContent() {
   const searchParams = useSearchParams();
@@ -39,17 +51,28 @@ function TransactionsContent() {
   const [to, setTo] = useState("");
   const [showFilters, setShowFilters] = useState(Boolean(initialAccount));
 
-  const [transactions, setTransactions] = useState<TransactionDTO[]>([]);
-  const [summary, setSummary] = useState({
-    count: 0,
-    totalExpense: 0,
-    totalIncome: 0,
-    net: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  const initialCacheKey = useMemo(() => {
+    const p = new URLSearchParams();
+    if (initialAccount) p.set("accountId", initialAccount);
+    return p.toString();
+  }, [initialAccount]);
+
+  const [transactions, setTransactions] = useState<TransactionDTO[]>(
+    () => getCachedTransactions(initialCacheKey)?.transactions ?? []
+  );
+  const [summary, setSummary] = useState(
+    () => getCachedTransactions(initialCacheKey)?.summary ?? EMPTY_SUMMARY
+  );
+  const [hasLoaded, setHasLoaded] = useState(() =>
+    Boolean(getCachedTransactions(initialCacheKey))
+  );
+  const [fetching, setFetching] = useState(
+    () => !getCachedTransactions(initialCacheKey)
+  );
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search), 220);
+    const timer = setTimeout(() => setDebouncedSearch(search), 200);
     return () => clearTimeout(timer);
   }, [search]);
 
@@ -57,41 +80,61 @@ function TransactionsContent() {
     if (initialAccount) setAccountId(initialAccount);
   }, [initialAccount]);
 
-  const fetchTransactions = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (debouncedSearch) params.set("search", debouncedSearch);
-      if (type) params.set("type", type);
-      if (accountId) params.set("accountId", accountId);
-      if (categoryId) params.set("categoryId", categoryId);
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
+  const queryKey = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    if (type) params.set("type", type);
+    if (accountId) params.set("accountId", accountId);
+    if (categoryId) params.set("categoryId", categoryId);
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    return params.toString();
+  }, [debouncedSearch, type, accountId, categoryId, from, to]);
 
-      const res = await fetch(`/api/transactions?${params.toString()}`, {
-        cache: "no-store",
-      });
+  const fetchTransactions = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    // Immediately serve cached results if available while revalidating in background
+    const cached = getCachedTransactions(queryKey);
+    if (cached) {
+      setTransactions(cached.transactions);
+      setSummary(cached.summary);
+      setHasLoaded(true);
+    }
+
+    setFetching(true);
+    try {
+      const res = await fetch(
+        `/api/transactions${queryKey ? `?${queryKey}` : ""}`,
+        { cache: "no-store", signal: controller.signal }
+      );
       if (res.ok) {
         const json = await res.json();
-        setTransactions(json.transactions ?? []);
-        setSummary(
-          json.summary ?? {
-            count: 0,
-            totalExpense: 0,
-            totalIncome: 0,
-            net: 0,
-          }
-        );
+        const entry = {
+          transactions: json.transactions ?? [],
+          summary: json.summary ?? EMPTY_SUMMARY,
+        };
+        setCachedTransactions(queryKey, entry);
+        setTransactions(entry.transactions);
+        setSummary(entry.summary);
+        setHasLoaded(true);
       }
     } catch (error) {
-      console.error("Failed to fetch transactions:", error);
+      if ((error as { name?: string })?.name !== "AbortError") {
+        console.error("Failed to fetch transactions:", error);
+      }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setFetching(false);
+      }
     }
-  }, [debouncedSearch, type, accountId, categoryId, from, to]);
+  }, [queryKey]);
 
   useEffect(() => {
     fetchTransactions();
+    return () => abortRef.current?.abort();
   }, [fetchTransactions, refreshKey]);
 
   const activeFilterCount = [accountId, categoryId, from, to].filter(
@@ -154,6 +197,8 @@ function TransactionsContent() {
     return Array.from(map.entries()).map(([key, g]) => ({ key, ...g }));
   }, [transactions]);
 
+  const showSkeleton = !hasLoaded && fetching;
+
   return (
     <div className="space-y-4">
       {/* Sticky Header & Search */}
@@ -165,13 +210,14 @@ function TransactionsContent() {
             </h1>
             <p className="text-xs text-slate-500">
               {summary.count} matching record{summary.count === 1 ? "" : "s"}
+              {fetching && hasLoaded ? " · syncing..." : ""}
             </p>
           </div>
           {(activeFilterCount > 0 || search || type) && (
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 transition-colors duration-150 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset
@@ -203,7 +249,7 @@ function TransactionsContent() {
           <button
             type="button"
             onClick={() => setShowFilters((s) => !s)}
-            className={`px-3.5 py-2.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-2.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
               showFilters || activeFilterCount > 0
                 ? "bg-emerald-600 text-white border-emerald-600"
                 : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800"
@@ -231,7 +277,7 @@ function TransactionsContent() {
               key={pill.value || "all"}
               type="button"
               onClick={() => setType(pill.value)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors duration-150 cursor-pointer ${
                 type === pill.value
                   ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
                   : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800"
@@ -244,7 +290,7 @@ function TransactionsContent() {
 
         {/* Expanded Filter Panel */}
         {showFilters && (
-          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 animate-slide-up">
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 animate-fade-in">
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -320,7 +366,7 @@ function TransactionsContent() {
                   key={p.id}
                   type="button"
                   onClick={() => applyDatePreset(p.id)}
-                  className="flex-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 cursor-pointer"
+                  className="flex-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors duration-150 cursor-pointer"
                 >
                   {p.label}
                 </button>
@@ -367,8 +413,12 @@ function TransactionsContent() {
       </div>
 
       {/* Transaction List */}
-      <div className="px-5 space-y-3">
-        {loading ? (
+      <div
+        className={`px-5 space-y-3 transition-opacity duration-150 ${
+          fetching && hasLoaded ? "opacity-75" : "opacity-100"
+        }`}
+      >
+        {showSkeleton ? (
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
             {[1, 2, 3, 4, 5].map((i) => (
               <div

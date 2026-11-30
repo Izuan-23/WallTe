@@ -106,7 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     type="button"
                     onClick={() => openAddTxModal()}
                     aria-label="Add Transaction"
-                    className="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-600/35 hover:from-emerald-400 hover:to-teal-500 active:scale-95 transition-all flex items-center justify-center ring-4 ring-white dark:ring-slate-900 cursor-pointer"
+                    className="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-600/35 hover:from-emerald-400 hover:to-teal-500 active:scale-95 transition-transform duration-150 flex items-center justify-center ring-4 ring-white dark:ring-slate-900 cursor-pointer"
                   >
                     <Plus className="w-7 h-7 stroke-[2.6]" />
                   </button>

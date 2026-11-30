@@ -5,6 +5,16 @@ import { requireAuthUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+const BUDGET_SELECT = {
+  id: true,
+  categoryId: true,
+  amount: true,
+  month: true,
+  category: {
+    select: { id: true, name: true, color: true, icon: true, type: true },
+  },
+} as const;
+
 export async function GET(request: NextRequest) {
   const { user, error } = await requireAuthUser();
   if (error) return error;
@@ -16,11 +26,7 @@ export async function GET(request: NextRequest) {
     const [budgets, expenses] = await Promise.all([
       prisma.budget.findMany({
         where: { userId: user.id, month },
-        include: {
-          category: {
-            select: { id: true, name: true, color: true, icon: true, type: true },
-          },
-        },
+        select: BUDGET_SELECT,
         orderBy: { amount: "desc" },
       }),
       prisma.transaction.groupBy({
@@ -78,17 +84,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const ownedCat = await prisma.category.findFirst({
-      where: { id: categoryId, userId: user.id },
-      select: { id: true },
-    });
-    if (!ownedCat) {
-      return NextResponse.json(
-        { error: "Category not found" },
-        { status: 404 }
-      );
-    }
-
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json(
         { error: "Budget limit must be a positive number" },
@@ -100,6 +95,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Month must be in YYYY-MM format" },
         { status: 400 }
+      );
+    }
+
+    const ownedCat = await prisma.category.findFirst({
+      where: { id: categoryId, userId: user.id },
+      select: { id: true },
+    });
+    if (!ownedCat) {
+      return NextResponse.json(
+        { error: "Category not found" },
+        { status: 404 }
       );
     }
 
@@ -118,11 +124,7 @@ export async function POST(request: NextRequest) {
         month,
         amount: roundMoney(amount),
       },
-      include: {
-        category: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-      },
+      select: BUDGET_SELECT,
     });
 
     return NextResponse.json({ budget }, { status: 201 });

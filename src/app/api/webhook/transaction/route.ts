@@ -128,10 +128,19 @@ export async function POST(request: NextRequest) {
     const date = body.date ? new Date(String(body.date)) : new Date();
     const txDate = Number.isNaN(date.getTime()) ? new Date() : date;
 
-    const accounts = await prisma.account.findMany({
-      where: { userId: targetUser.id, isArchived: false },
-      orderBy: { createdAt: "asc" },
-    });
+    const [accounts, allCats] = await Promise.all([
+      prisma.account.findMany({
+        where: { userId: targetUser.id, isArchived: false },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, name: true },
+      }),
+      body.categoryName
+        ? prisma.category.findMany({
+            where: { userId: targetUser.id },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([]),
+    ]);
 
     if (accounts.length === 0) {
       return NextResponse.json(
@@ -162,9 +171,6 @@ export async function POST(request: NextRequest) {
 
     if (body.categoryName) {
       const requestedCat = String(body.categoryName).trim().toLowerCase();
-      const allCats = await prisma.category.findMany({
-        where: { userId: targetUser.id },
-      });
       const explicit = allCats.find(
         (c) => c.name.toLowerCase() === requestedCat
       );

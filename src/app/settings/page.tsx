@@ -784,7 +784,7 @@ export default function SettingsPage() {
       {/* Category Modal */}
       {catModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs animate-backdrop-in"
           onClick={(e) => {
             if (e.target === e.currentTarget) setCatModalOpen(false);
           }}
@@ -899,7 +899,7 @@ export default function SettingsPage() {
               <button
                 type="submit"
                 disabled={savingCat}
-                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
               >
                 {savingCat && <Loader2 className="w-4 h-4 animate-spin" />}
                 {editingCat ? "Save Category" : "Create Category"}

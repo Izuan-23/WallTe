@@ -5,6 +5,17 @@ import { requireAuthUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+const ACCOUNT_SELECT = {
+  id: true,
+  name: true,
+  type: true,
+  balance: true,
+  color: true,
+  icon: true,
+  isArchived: true,
+  includeInTotal: true,
+} as const;
+
 export async function GET() {
   const { user, error } = await requireAuthUser();
   if (error) return error;
@@ -13,12 +24,14 @@ export async function GET() {
     const accounts = await prisma.account.findMany({
       where: { userId: user.id, isArchived: false },
       orderBy: { createdAt: "asc" },
+      select: ACCOUNT_SELECT,
     });
 
     const totalBalance = roundMoney(
-      accounts
-        .filter((acc) => acc.includeInTotal)
-        .reduce((sum, acc) => sum + acc.balance, 0)
+      accounts.reduce(
+        (sum, acc) => (acc.includeInTotal ? sum + acc.balance : sum),
+        0
+      )
     );
 
     return NextResponse.json({ accounts, totalBalance });
@@ -55,6 +68,7 @@ export async function POST(request: NextRequest) {
 
     const existing = await prisma.account.findUnique({
       where: { userId_name: { userId: user.id, name } },
+      select: { id: true },
     });
     if (existing) {
       return NextResponse.json(
@@ -74,6 +88,7 @@ export async function POST(request: NextRequest) {
         includeInTotal:
           body.includeInTotal === undefined ? true : Boolean(body.includeInTotal),
       },
+      select: ACCOUNT_SELECT,
     });
 
     return NextResponse.json({ account }, { status: 201 });

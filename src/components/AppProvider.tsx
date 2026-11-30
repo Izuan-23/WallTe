@@ -5,9 +5,19 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { getAccountDeltas, mergeDeltas } from "@/lib/balance";
+import {
+  applyDeltasToAccounts,
+  applyOptimisticAccountDelete,
+  applyOptimisticAccountSave,
+  applyOptimisticTxDelete,
+  applyOptimisticTxSave,
+  clearClientCache,
+} from "@/lib/client-cache";
 import type {
   AccountDTO,
   AuthUserDTO,
@@ -37,8 +47,17 @@ interface AppContextValue {
   categories: CategoryDTO[];
   metaLoading: boolean;
   refreshKey: number;
+  cacheVersion: number;
   triggerRefresh: () => void;
   reloadMeta: () => Promise<void>;
+  syncAccounts: (nextAccounts: AccountDTO[]) => void;
+  optimisticSaveAccount: (account: AccountDTO) => void;
+  optimisticDeleteAccount: (accountId: string) => void;
+  optimisticSaveTransaction: (
+    tx: TransactionDTO,
+    prevTx?: TransactionDTO | null
+  ) => void;
+  optimisticDeleteTransaction: (tx: TransactionDTO) => void;
   // Transaction Modal
   txModalOpen: boolean;
   editingTx: TransactionDTO | null;
@@ -76,6 +95,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [metaLoading, setMetaLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [cacheVersion, setCacheVersion] = useState(0);
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionDTO | null>(null);
@@ -127,6 +147,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         setUser(data.user ?? null);
       } else if (res.status === 401) {
+        clearClientCache();
         setUser(null);
         setAccounts([]);
         setCategories([]);
@@ -150,6 +171,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetch("/api/categories", { cache: "no-store" }),
       ]);
       if (accRes.status === 401 || catRes.status === 401) {
+        clearClientCache();
         setUser(null);
         router.replace("/login");
         return;
@@ -181,12 +203,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRefreshKey((k) => k + 1);
   }, []);
 
+  const syncAccounts = useCallback((nextAccounts: AccountDTO[]) => {
+    setAccounts(nextAccounts);
+  }, []);
+
+  const optimisticSaveAccount = useCallback((account: AccountDTO) => {
+    setAccounts((prev) => {
+      const exists = prev.some((a) => a.id === account.id);
+      return exists
+        ? prev.map((a) => (a.id === account.id ? account : a))
+        : [...prev, account];
+    });
+    applyOptimisticAccountSave(account);
+    setCacheVersion((v) => v + 1);
+  }, []);
+
+  const optimisticDeleteAccount = useCallback((accountId: string) => {
+    setAccounts((prev) => prev.filter((a) => a.id !== accountId));
+    applyOptimisticAccountDelete(accountId);
+    setCacheVersion((v) => v + 1);
+  }, []);
+
+  const optimisticSaveTransaction = useCallback(
+    (tx: TransactionDTO, prevTx?: TransactionDTO | null) => {
+      const reverseOld = prevTx ? getAccountDeltas(prevTx, -1) : new Map();
+      const applyNew = getAccountDeltas(tx, 1);
+      const netDeltas = mergeDeltas(reverseOld, applyNew);
+
+      setAccounts((prev) => applyDeltasToAccounts(prev, netDeltas));
+      applyOptimisticTxSave(tx, prevTx);
+      setCacheVersion((v) => v + 1);
+    },
+    []
+  );
+
+  const optimisticDeleteTransaction = useCallback((tx: TransactionDTO) => {
+    const reverseDeltas = getAccountDeltas(tx, -1);
+    setAccounts((prev) => applyDeltasToAccounts(prev, reverseDeltas));
+    applyOptimisticTxDelete(tx);
+    setCacheVersion((v) => v + 1);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
       // still clear client state
     }
+    clearClientCache();
     setUser(null);
     setAccounts([]);
     setCategories([]);
@@ -225,39 +289,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setEditingAccount(null);
   }, []);
 
-  return (
-    <AppContext.Provider
-      value={{
-        user,
-        authLoading,
-        setUser,
-        refreshUser,
-        logout,
-        accounts,
-        categories,
-        metaLoading,
-        refreshKey,
-        triggerRefresh,
-        reloadMeta,
-        txModalOpen,
-        editingTx,
-        txPreset,
-        openAddTxModal,
-        openEditTxModal,
-        closeTxModal,
-        accountModalOpen,
-        editingAccount,
-        openAccountModal,
-        closeAccountModal,
-        theme,
-        toggleTheme,
-        toast,
-        showToast,
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+  const value = useMemo<AppContextValue>(
+    () => ({
+      user,
+      authLoading,
+      setUser,
+      refreshUser,
+      logout,
+      accounts,
+      categories,
+      metaLoading,
+      refreshKey,
+      cacheVersion,
+      triggerRefresh,
+      reloadMeta,
+      syncAccounts,
+      optimisticSaveAccount,
+      optimisticDeleteAccount,
+      optimisticSaveTransaction,
+      optimisticDeleteTransaction,
+      txModalOpen,
+      editingTx,
+      txPreset,
+      openAddTxModal,
+      openEditTxModal,
+      closeTxModal,
+      accountModalOpen,
+      editingAccount,
+      openAccountModal,
+      closeAccountModal,
+      theme,
+      toggleTheme,
+      toast,
+      showToast,
+    }),
+    [
+      user,
+      authLoading,
+      refreshUser,
+      logout,
+      accounts,
+      categories,
+      metaLoading,
+      refreshKey,
+      cacheVersion,
+      triggerRefresh,
+      reloadMeta,
+      syncAccounts,
+      optimisticSaveAccount,
+      optimisticDeleteAccount,
+      optimisticSaveTransaction,
+      optimisticDeleteTransaction,
+      txModalOpen,
+      editingTx,
+      txPreset,
+      openAddTxModal,
+      openEditTxModal,
+      closeTxModal,
+      accountModalOpen,
+      editingAccount,
+      openAccountModal,
+      closeAccountModal,
+      theme,
+      toggleTheme,
+      toast,
+      showToast,
+    ]
   );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
 export function useApp() {

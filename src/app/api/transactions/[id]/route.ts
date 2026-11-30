@@ -13,7 +13,17 @@ export const dynamic = "force-dynamic";
 
 const VALID_TYPES: TransactionType[] = ["EXPENSE", "INCOME", "TRANSFER"];
 
-const TRANSACTION_INCLUDE = {
+const TRANSACTION_SELECT = {
+  id: true,
+  amount: true,
+  type: true,
+  merchant: true,
+  note: true,
+  date: true,
+  source: true,
+  accountId: true,
+  toAccountId: true,
+  categoryId: true,
   account: {
     select: { id: true, name: true, color: true, icon: true, type: true },
   },
@@ -23,7 +33,7 @@ const TRANSACTION_INCLUDE = {
   category: {
     select: { id: true, name: true, color: true, icon: true, type: true },
   },
-};
+} as const;
 
 export async function GET(
   _request: NextRequest,
@@ -36,7 +46,7 @@ export async function GET(
     const { id } = await context.params;
     const transaction = await prisma.transaction.findFirst({
       where: { id, userId: user.id },
-      include: TRANSACTION_INCLUDE,
+      select: TRANSACTION_SELECT,
     });
     if (!transaction) {
       return NextResponse.json(
@@ -62,16 +72,47 @@ export async function PATCH(
   if (error) return error;
 
   try {
-    const { id } = await context.params;
-    const body = await request.json();
+    const [{ id }, body] = await Promise.all([context.params, request.json()]);
 
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: user.id },
-    });
+    const requestedCategoryId =
+      body.categoryId !== undefined && body.categoryId
+        ? String(body.categoryId).trim()
+        : null;
+
+    const [existing, ownedCat] = await Promise.all([
+      prisma.transaction.findFirst({
+        where: { id, userId: user.id },
+        select: {
+          id: true,
+          type: true,
+          amount: true,
+          merchant: true,
+          note: true,
+          date: true,
+          accountId: true,
+          toAccountId: true,
+          categoryId: true,
+        },
+      }),
+      requestedCategoryId
+        ? prisma.category.findFirst({
+            where: { id: requestedCategoryId, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve({ id: "unused" }),
+    ]);
+
     if (!existing) {
       return NextResponse.json(
         { error: "Transaction not found" },
         { status: 404 }
+      );
+    }
+
+    if (requestedCategoryId && !ownedCat) {
+      return NextResponse.json(
+        { error: "Selected category not found" },
+        { status: 400 }
       );
     }
 
@@ -142,23 +183,8 @@ export async function PATCH(
 
     const nextCategoryId =
       body.categoryId !== undefined
-        ? body.categoryId
-          ? String(body.categoryId).trim()
-          : null
+        ? requestedCategoryId
         : existing.categoryId;
-
-    if (nextCategoryId) {
-      const ownedCat = await prisma.category.findFirst({
-        where: { id: nextCategoryId, userId: user.id },
-        select: { id: true },
-      });
-      if (!ownedCat) {
-        return NextResponse.json(
-          { error: "Selected category not found" },
-          { status: 400 }
-        );
-      }
-    }
 
     const nextDate =
       body.date !== undefined ? new Date(body.date) : existing.date;
@@ -193,7 +219,7 @@ export async function PATCH(
             toAccountId: nextToAccountId,
             categoryId: nextCategoryId,
           },
-          include: TRANSACTION_INCLUDE,
+          select: TRANSACTION_SELECT,
         });
       },
       { maxWait: 10000, timeout: 15000 }
@@ -219,6 +245,13 @@ export async function DELETE(
     const { id } = await context.params;
     const existing = await prisma.transaction.findFirst({
       where: { id, userId: user.id },
+      select: {
+        id: true,
+        type: true,
+        amount: true,
+        accountId: true,
+        toAccountId: true,
+      },
     });
     if (!existing) {
       return NextResponse.json(

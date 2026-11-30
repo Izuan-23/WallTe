@@ -11,7 +11,10 @@ interface TransactionRowProps {
   onClick?: (tx: TransactionDTO) => void;
 }
 
-export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
+export const TransactionRow = React.memo(function TransactionRow({
+  transaction,
+  onClick,
+}: TransactionRowProps) {
   const isExpense = transaction.type === "EXPENSE";
   const isIncome = transaction.type === "INCOME";
   const isTransfer = transaction.type === "TRANSFER";
@@ -39,7 +42,7 @@ export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
     <button
       type="button"
       onClick={() => onClick?.(transaction)}
-      className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/60 active:bg-slate-100 dark:active:bg-slate-800 transition-colors cursor-pointer"
+      className="tx-row-item w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50/90 dark:hover:bg-slate-800/60 active:bg-slate-100 dark:active:bg-slate-800 transition-colors duration-150 cursor-pointer"
     >
       {/* Category Icon Circle */}
       <div
@@ -70,9 +73,7 @@ export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
         </div>
 
         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-          <span
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-          >
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ backgroundColor: transaction.account.color }}
@@ -106,4 +107,4 @@ export function TransactionRow({ transaction, onClick }: TransactionRowProps) {
       </div>
     </button>
   );
-}
+});

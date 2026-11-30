@@ -4,6 +4,15 @@ import { requireAuthUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+const CATEGORY_SELECT = {
+  id: true,
+  name: true,
+  type: true,
+  icon: true,
+  color: true,
+  keywords: true,
+} as const;
+
 export async function GET() {
   const { user, error } = await requireAuthUser();
   if (error) return error;
@@ -12,6 +21,7 @@ export async function GET() {
     const categories = await prisma.category.findMany({
       where: { userId: user.id },
       orderBy: [{ type: "asc" }, { name: "asc" }],
+      select: CATEGORY_SELECT,
     });
     return NextResponse.json({ categories });
   } catch (err) {
@@ -44,6 +54,7 @@ export async function POST(request: NextRequest) {
 
     const existing = await prisma.category.findUnique({
       where: { userId_name: { userId: user.id, name } },
+      select: { id: true },
     });
     if (existing) {
       return NextResponse.json(
@@ -54,6 +65,7 @@ export async function POST(request: NextRequest) {
 
     const category = await prisma.category.create({
       data: { userId: user.id, name, type, icon, color, keywords },
+      select: CATEGORY_SELECT,
     });
 
     return NextResponse.json({ category }, { status: 201 });

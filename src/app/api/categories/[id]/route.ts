@@ -4,6 +4,15 @@ import { requireAuthUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+const CATEGORY_SELECT = {
+  id: true,
+  name: true,
+  type: true,
+  icon: true,
+  color: true,
+  keywords: true,
+} as const;
+
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -12,15 +21,16 @@ export async function PATCH(
   if (error) return error;
 
   try {
-    const { id } = await context.params;
+    const [{ id }, body] = await Promise.all([context.params, request.json()]);
+
     const existing = await prisma.category.findFirst({
       where: { id, userId: user.id },
+      select: { id: true, name: true },
     });
     if (!existing) {
       return NextResponse.json({ error: "Category not found" }, { status: 404 });
     }
 
-    const body = await request.json();
     const data: Record<string, unknown> = {};
 
     if (body.name !== undefined) {
@@ -34,6 +44,7 @@ export async function PATCH(
       if (trimmed !== existing.name) {
         const dup = await prisma.category.findUnique({
           where: { userId_name: { userId: user.id, name: trimmed } },
+          select: { id: true },
         });
         if (dup) {
           return NextResponse.json(
@@ -52,6 +63,7 @@ export async function PATCH(
     const category = await prisma.category.update({
       where: { id: existing.id },
       data,
+      select: CATEGORY_SELECT,
     });
 
     return NextResponse.json({ category });
@@ -75,6 +87,7 @@ export async function DELETE(
     const { id } = await context.params;
     const existing = await prisma.category.findFirst({
       where: { id, userId: user.id },
+      select: { id: true },
     });
     if (!existing) {
       return NextResponse.json({ error: "Category not found" }, { status: 404 });

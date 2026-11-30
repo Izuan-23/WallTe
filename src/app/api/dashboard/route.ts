@@ -10,60 +10,80 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const accounts = await prisma.account.findMany({
-      where: { userId: user.id, isArchived: false },
-      orderBy: { createdAt: "asc" },
-    });
-
-    const totalBalance = roundMoney(
-      accounts
-        .filter((acc) => acc.includeInTotal)
-        .reduce((sum, acc) => sum + acc.balance, 0)
-    );
-
     const { start, end } = getDayBounds(new Date());
 
-    const todayTransactions = await prisma.transaction.findMany({
-      where: {
-        userId: user.id,
-        date: {
-          gte: start,
-          lte: end,
+    // Run all 3 independent queries in parallel and only select needed fields
+    const [accounts, todayGroups, recentTransactions] = await Promise.all([
+      prisma.account.findMany({
+        where: { userId: user.id, isArchived: false },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          balance: true,
+          color: true,
+          icon: true,
+          isArchived: true,
+          includeInTotal: true,
         },
-      },
-      select: {
-        amount: true,
-        type: true,
-      },
-    });
+      }),
+      prisma.transaction.groupBy({
+        by: ["type"],
+        where: {
+          userId: user.id,
+          date: { gte: start, lte: end },
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      prisma.transaction.findMany({
+        where: { userId: user.id },
+        take: 25,
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+        select: {
+          id: true,
+          amount: true,
+          type: true,
+          merchant: true,
+          note: true,
+          date: true,
+          source: true,
+          accountId: true,
+          toAccountId: true,
+          categoryId: true,
+          account: {
+            select: { id: true, name: true, color: true, icon: true, type: true },
+          },
+          toAccount: {
+            select: { id: true, name: true, color: true, icon: true, type: true },
+          },
+          category: {
+            select: { id: true, name: true, color: true, icon: true, type: true },
+          },
+        },
+      }),
+    ]);
+
+    const totalBalance = roundMoney(
+      accounts.reduce(
+        (sum, acc) => (acc.includeInTotal ? sum + acc.balance : sum),
+        0
+      )
+    );
 
     let spent = 0;
     let bankedIn = 0;
-    for (const tx of todayTransactions) {
-      if (tx.type === "EXPENSE") spent += tx.amount;
-      else if (tx.type === "INCOME") bankedIn += tx.amount;
+    let transactionCount = 0;
+    for (const grp of todayGroups) {
+      transactionCount += grp._count._all;
+      if (grp.type === "EXPENSE") spent = grp._sum.amount ?? 0;
+      else if (grp.type === "INCOME") bankedIn = grp._sum.amount ?? 0;
     }
 
     spent = roundMoney(spent);
     bankedIn = roundMoney(bankedIn);
     const net = roundMoney(bankedIn - spent);
-
-    const recentTransactions = await prisma.transaction.findMany({
-      where: { userId: user.id },
-      take: 25,
-      orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      include: {
-        account: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-        toAccount: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-        category: {
-          select: { id: true, name: true, color: true, icon: true, type: true },
-        },
-      },
-    });
 
     return NextResponse.json({
       totalBalance,
@@ -72,7 +92,7 @@ export async function GET() {
         spent,
         bankedIn,
         net,
-        transactionCount: todayTransactions.length,
+        transactionCount,
       },
       recentTransactions,
     });

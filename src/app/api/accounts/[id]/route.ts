@@ -5,6 +5,17 @@ import { requireAuthUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+const ACCOUNT_SELECT = {
+  id: true,
+  name: true,
+  type: true,
+  balance: true,
+  color: true,
+  icon: true,
+  isArchived: true,
+  includeInTotal: true,
+} as const;
+
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -13,15 +24,16 @@ export async function PATCH(
   if (error) return error;
 
   try {
-    const { id } = await context.params;
+    const [{ id }, body] = await Promise.all([context.params, request.json()]);
+
     const existing = await prisma.account.findFirst({
       where: { id, userId: user.id },
+      select: { id: true, name: true },
     });
     if (!existing) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
 
-    const body = await request.json();
     const data: Record<string, unknown> = {};
 
     if (body.name !== undefined) {
@@ -35,6 +47,7 @@ export async function PATCH(
       if (trimmed !== existing.name) {
         const dup = await prisma.account.findUnique({
           where: { userId_name: { userId: user.id, name: trimmed } },
+          select: { id: true },
         });
         if (dup) {
           return NextResponse.json(
@@ -65,6 +78,7 @@ export async function PATCH(
     const account = await prisma.account.update({
       where: { id: existing.id },
       data,
+      select: ACCOUNT_SELECT,
     });
 
     return NextResponse.json({ account });
@@ -86,16 +100,19 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const existing = await prisma.account.findFirst({
-      where: { id, userId: user.id },
-    });
+    const [existing, count] = await Promise.all([
+      prisma.account.findFirst({
+        where: { id, userId: user.id },
+        select: { id: true },
+      }),
+      prisma.account.count({
+        where: { userId: user.id, isArchived: false },
+      }),
+    ]);
+
     if (!existing) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
-
-    const count = await prisma.account.count({
-      where: { userId: user.id, isArchived: false },
-    });
     if (count <= 1) {
       return NextResponse.json(
         { error: "You must keep at least one active account" },

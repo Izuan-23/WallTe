@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -26,6 +26,10 @@ import {
 } from "recharts";
 import { useApp } from "@/components/AppProvider";
 import { DynamicIcon } from "@/lib/icons";
+import {
+  getCachedAnalytics,
+  setCachedAnalytics,
+} from "@/lib/client-cache";
 import { formatMonthLabel, formatMYR, getMonthKey } from "@/lib/format";
 import type { AnalyticsData } from "@/lib/types";
 
@@ -40,8 +44,16 @@ export default function AnalyticsPage() {
 
   const [month, setMonth] = useState(() => getMonthKey(new Date()));
   const [days, setDays] = useState<7 | 30>(7);
-  const [data, setData] = useState<AnalyticsData | null>(null);
-  const [loading, setLoading] = useState(true);
+
+  const cacheKey = `${month}:${days}`;
+  const [data, setData] = useState<AnalyticsData | null>(() =>
+    getCachedAnalytics(`${getMonthKey(new Date())}:7`)
+  );
+  const [fetching, setFetching] = useState(
+    () => !getCachedAnalytics(`${getMonthKey(new Date())}:7`)
+  );
+  const hasAnimatedRef = useRef(Boolean(data));
+  const abortRef = useRef<AbortController | null>(null);
 
   // Add/Edit Budget state
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
@@ -49,30 +61,48 @@ export default function AnalyticsPage() {
   const [budgetAmount, setBudgetAmount] = useState("");
   const [savingBudget, setSavingBudget] = useState(false);
 
-  const expenseCategories = categories.filter(
-    (c) => c.type === "EXPENSE" || c.type === "BOTH"
+  const expenseCategories = useMemo(
+    () =>
+      categories.filter((c) => c.type === "EXPENSE" || c.type === "BOTH"),
+    [categories]
   );
 
   const fetchAnalytics = useCallback(async () => {
-    setLoading(true);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const cached = getCachedAnalytics(cacheKey);
+    if (cached) {
+      setData(cached);
+    }
+
+    setFetching(true);
     try {
       const res = await fetch(
         `/api/analytics?month=${encodeURIComponent(month)}&days=${days}`,
-        { cache: "no-store" }
+        { cache: "no-store", signal: controller.signal }
       );
       if (res.ok) {
         const json: AnalyticsData = await res.json();
+        setCachedAnalytics(cacheKey, json);
         setData(json);
+        hasAnimatedRef.current = true;
       }
     } catch (error) {
-      console.error("Failed to fetch analytics:", error);
+      if ((error as { name?: string })?.name !== "AbortError") {
+        console.error("Failed to fetch analytics:", error);
+      }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setFetching(false);
+      }
     }
-  }, [month, days]);
+  }, [cacheKey, month, days]);
 
   useEffect(() => {
     fetchAnalytics();
+    return () => abortRef.current?.abort();
   }, [fetchAnalytics, refreshKey]);
 
   const openBudgetForm = (categoryId?: string, currentAmount?: number) => {
@@ -117,15 +147,30 @@ export default function AnalyticsPage() {
   };
 
   const handleDeleteBudget = async (id: string) => {
+    // Optimistically remove budget item right away
+    setData((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        budgets: prev.budgets.filter((b) => b.id !== id),
+      };
+      setCachedAnalytics(cacheKey, next);
+      return next;
+    });
+
     try {
       const res = await fetch(`/api/budgets/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to remove budget");
       showToast("Budget removed", "info");
       triggerRefresh();
     } catch {
-      showToast("Could not delete budget", "error");
+      showToast("Could not delete budget — restored", "error");
+      fetchAnalytics();
     }
   };
+
+  const showSkeleton = !data && fetching;
+  const chartAnim = !hasAnimatedRef.current;
 
   return (
     <div className="px-5 pt-5 space-y-5">
@@ -135,7 +180,10 @@ export default function AnalyticsPage() {
           <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
             Analytics & Budgets
           </h1>
-          <p className="text-xs text-slate-500">Cashflow & spending insights</p>
+          <p className="text-xs text-slate-500">
+            Cashflow & spending insights
+            {fetching && data ? " · syncing..." : ""}
+          </p>
         </div>
 
         <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-1">
@@ -143,7 +191,7 @@ export default function AnalyticsPage() {
             type="button"
             onClick={() => setMonth((m) => shiftMonth(m, -1))}
             aria-label="Previous month"
-            className="w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -154,7 +202,7 @@ export default function AnalyticsPage() {
             type="button"
             onClick={() => setMonth((m) => shiftMonth(m, 1))}
             aria-label="Next month"
-            className="w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-7 h-7 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -169,7 +217,7 @@ export default function AnalyticsPage() {
             <span className="text-[11px] font-bold">Spent</span>
           </div>
           <p className="text-sm sm:text-base font-extrabold text-rose-600 dark:text-rose-400 tabular-nums mt-1 truncate">
-            {loading ? "..." : formatMYR(data?.monthlyTotals.spent ?? 0)}
+            {showSkeleton ? "..." : formatMYR(data?.monthlyTotals.spent ?? 0)}
           </p>
         </div>
 
@@ -179,7 +227,9 @@ export default function AnalyticsPage() {
             <span className="text-[11px] font-bold">Banked In</span>
           </div>
           <p className="text-sm sm:text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1 truncate">
-            {loading ? "..." : formatMYR(data?.monthlyTotals.bankedIn ?? 0)}
+            {showSkeleton
+              ? "..."
+              : formatMYR(data?.monthlyTotals.bankedIn ?? 0)}
           </p>
         </div>
 
@@ -194,7 +244,7 @@ export default function AnalyticsPage() {
                 : "text-rose-600 dark:text-rose-400"
             }`}
           >
-            {loading
+            {showSkeleton
               ? "..."
               : formatMYR(data?.monthlyTotals.net ?? 0, { showSign: true })}
           </p>
@@ -218,7 +268,7 @@ export default function AnalyticsPage() {
                 key={d}
                 type="button"
                 onClick={() => setDays(d)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors duration-150 cursor-pointer ${
                   days === d
                     ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs"
                     : "text-slate-500 dark:text-slate-400"
@@ -230,8 +280,12 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        <div className="h-56 w-full">
-          {loading ? (
+        <div
+          className={`h-56 w-full transition-opacity duration-150 ${
+            fetching && data ? "opacity-75" : "opacity-100"
+          }`}
+        >
+          {showSkeleton ? (
             <div className="h-full rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
@@ -277,6 +331,8 @@ export default function AnalyticsPage() {
                   fill="#10b981"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={22}
+                  isAnimationActive={chartAnim}
+                  animationDuration={240}
                 />
                 <Bar
                   dataKey="spent"
@@ -284,6 +340,8 @@ export default function AnalyticsPage() {
                   fill="#f43f5e"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={22}
+                  isAnimationActive={chartAnim}
+                  animationDuration={240}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -313,14 +371,18 @@ export default function AnalyticsPage() {
           </p>
         </div>
 
-        {loading ? (
+        {showSkeleton ? (
           <div className="h-48 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
         ) : !data || data.spendingByCategory.length === 0 ? (
           <p className="text-xs text-slate-500 text-center py-8">
             No expenses recorded for {formatMonthLabel(month)}.
           </p>
         ) : (
-          <div className="space-y-4">
+          <div
+            className={`space-y-4 transition-opacity duration-150 ${
+              fetching ? "opacity-75" : "opacity-100"
+            }`}
+          >
             <div className="relative h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -333,6 +395,8 @@ export default function AnalyticsPage() {
                     innerRadius={58}
                     outerRadius={86}
                     paddingAngle={3}
+                    isAnimationActive={chartAnim}
+                    animationDuration={240}
                   >
                     {data.spendingByCategory.map((entry) => (
                       <Cell key={entry.categoryId} fill={entry.color} />
@@ -350,7 +414,6 @@ export default function AnalyticsPage() {
                   />
                 </PieChart>
               </ResponsiveContainer>
-              {/* Center Label */}
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                 <span className="text-[10px] font-bold uppercase text-slate-400">
                   Total
@@ -410,14 +473,14 @@ export default function AnalyticsPage() {
           <button
             type="button"
             onClick={() => openBudgetForm()}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-colors duration-150 active:scale-95 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             Set Budget
           </button>
         </div>
 
-        {loading ? (
+        {showSkeleton ? (
           <div className="space-y-3">
             {[1, 2, 3].map((n) => (
               <div
@@ -504,7 +567,7 @@ export default function AnalyticsPage() {
                         type="button"
                         onClick={() => handleDeleteBudget(b.id)}
                         aria-label={`Remove ${b.category.name} budget`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors duration-150 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -514,7 +577,7 @@ export default function AnalyticsPage() {
                   {/* Progress Bar */}
                   <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                      className={`h-full rounded-full transition-[width] duration-300 ${barColor}`}
                       style={{ width: `${cappedPct}%` }}
                     />
                   </div>
@@ -553,7 +616,7 @@ export default function AnalyticsPage() {
       {/* Set Budget Modal */}
       {budgetModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs animate-backdrop-in"
           onClick={(e) => {
             if (e.target === e.currentTarget) setBudgetModalOpen(false);
           }}
@@ -566,7 +629,7 @@ export default function AnalyticsPage() {
               <button
                 type="button"
                 onClick={() => setBudgetModalOpen(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -611,7 +674,7 @@ export default function AnalyticsPage() {
               <button
                 type="submit"
                 disabled={savingBudget}
-                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
               >
                 {savingBudget && <Loader2 className="w-4 h-4 animate-spin" />}
                 Save Budget Limit

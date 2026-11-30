@@ -17,6 +17,10 @@ import { useApp } from "@/components/AppProvider";
 import { DynamicIcon } from "@/lib/icons";
 import { TransactionRow } from "@/components/TransactionRow";
 import {
+  getCachedDashboard,
+  setCachedDashboard,
+} from "@/lib/client-cache";
+import {
   formatMYR,
   formatRelativeDayLabel,
   getDayKey,
@@ -27,6 +31,8 @@ export default function DashboardPage() {
   const {
     user,
     refreshKey,
+    cacheVersion,
+    syncAccounts,
     openAddTxModal,
     openEditTxModal,
     openAccountModal,
@@ -34,25 +40,42 @@ export default function DashboardPage() {
     toggleTheme,
   } = useApp();
 
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardData | null>(() =>
+    getCachedDashboard()
+  );
+  const [loading, setLoading] = useState(() => !getCachedDashboard());
   const [spinning, setSpinning] = useState(false);
 
-  const loadDashboard = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setSpinning(true);
-    try {
-      const res = await fetch("/api/dashboard", { cache: "no-store" });
-      if (res.ok) {
-        const json: DashboardData = await res.json();
-        setData(json);
-      }
-    } catch (error) {
-      console.error("Failed to fetch dashboard:", error);
-    } finally {
+  // Sync immediately when optimistic mutations update the client cache
+  useEffect(() => {
+    if (cacheVersion === 0) return;
+    const cached = getCachedDashboard();
+    if (cached) {
+      setData(cached);
       setLoading(false);
-      setSpinning(false);
     }
-  }, []);
+  }, [cacheVersion]);
+
+  const loadDashboard = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setSpinning(true);
+      try {
+        const res = await fetch("/api/dashboard", { cache: "no-store" });
+        if (res.ok) {
+          const json: DashboardData = await res.json();
+          setCachedDashboard(json);
+          setData(json);
+          syncAccounts(json.accounts);
+        }
+      } catch (error) {
+        console.error("Failed to fetch dashboard:", error);
+      } finally {
+        setLoading(false);
+        setSpinning(false);
+      }
+    },
+    [syncAccounts]
+  );
 
   useEffect(() => {
     loadDashboard();
@@ -85,6 +108,8 @@ export default function DashboardPage() {
     }));
   }, [data]);
 
+  const showSkeleton = loading && !data;
+
   return (
     <div className="space-y-5">
       {/* Top Bar */}
@@ -108,7 +133,7 @@ export default function DashboardPage() {
             type="button"
             onClick={() => loadDashboard(true)}
             aria-label="Refresh dashboard"
-            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 active:scale-95 cursor-pointer"
           >
             <RefreshCw
               className={`w-4 h-4 ${spinning ? "animate-spin" : ""}`}
@@ -118,7 +143,7 @@ export default function DashboardPage() {
             type="button"
             onClick={toggleTheme}
             aria-label="Toggle dark mode"
-            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 active:scale-95 cursor-pointer"
           >
             {theme === "dark" ? (
               <Sun className="w-4 h-4 text-amber-400" />
@@ -155,7 +180,7 @@ export default function DashboardPage() {
             </div>
 
             <div className="mt-2">
-              {loading ? (
+              {showSkeleton ? (
                 <div className="h-10 w-48 rounded-xl bg-white/15 animate-pulse" />
               ) : (
                 <p className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
@@ -169,7 +194,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => openAddTxModal({ type: "EXPENSE" })}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-all cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-[transform,background-color] duration-150 cursor-pointer"
               >
                 <ArrowUpRight className="w-4 h-4 text-rose-200" />
                 Expense
@@ -177,7 +202,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => openAddTxModal({ type: "INCOME" })}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-all cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-[transform,background-color] duration-150 cursor-pointer"
               >
                 <ArrowDownLeft className="w-4 h-4 text-emerald-200" />
                 Bank-In
@@ -185,7 +210,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => openAddTxModal({ type: "TRANSFER" })}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-all cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-white/15 hover:bg-white/25 active:scale-95 backdrop-blur-xs text-xs font-bold transition-[transform,background-color] duration-150 cursor-pointer"
               >
                 <ArrowLeftRight className="w-4 h-4 text-sky-200" />
                 Transfer
@@ -212,7 +237,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex gap-3 overflow-x-auto no-scrollbar px-5 pb-1 snap-x snap-mandatory">
-          {loading
+          {showSkeleton
             ? [1, 2, 3].map((i) => (
                 <div
                   key={i}
@@ -223,7 +248,7 @@ export default function DashboardPage() {
                 <Link
                   key={acc.id}
                   href={`/transactions?accountId=${acc.id}`}
-                  className="min-w-[152px] max-w-[168px] shrink-0 snap-start rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 shadow-xs hover:border-emerald-400/70 dark:hover:border-emerald-500/50 transition-all flex flex-col justify-between"
+                  className="min-w-[152px] max-w-[168px] shrink-0 snap-start rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 shadow-xs hover:border-emerald-400/70 dark:hover:border-emerald-500/50 active:scale-[0.98] transition-[transform,border-color] duration-150 flex flex-col justify-between"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div
@@ -266,7 +291,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={() => openAccountModal(null)}
-            className="min-w-[126px] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            className="min-w-[126px] shrink-0 snap-start rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 dark:hover:border-emerald-500 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors duration-150 active:scale-[0.98] cursor-pointer"
           >
             <div className="w-9 h-9 rounded-full bg-slate-200/80 dark:bg-slate-800 flex items-center justify-center">
               <Plus className="w-5 h-5" />
@@ -299,7 +324,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-bold">Spent</span>
             </div>
             <p className="text-sm sm:text-base font-extrabold text-rose-600 dark:text-rose-400 tabular-nums mt-1.5 truncate">
-              {loading ? "..." : formatMYR(data?.today.spent ?? 0)}
+              {showSkeleton ? "..." : formatMYR(data?.today.spent ?? 0)}
             </p>
           </div>
 
@@ -310,7 +335,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-bold">Banked In</span>
             </div>
             <p className="text-sm sm:text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5 truncate">
-              {loading ? "..." : formatMYR(data?.today.bankedIn ?? 0)}
+              {showSkeleton ? "..." : formatMYR(data?.today.bankedIn ?? 0)}
             </p>
           </div>
 
@@ -326,7 +351,7 @@ export default function DashboardPage() {
                   : "text-rose-600 dark:text-rose-400"
               }`}
             >
-              {loading
+              {showSkeleton
                 ? "..."
                 : formatMYR(data?.today.net ?? 0, { showSign: true })}
             </p>
@@ -349,7 +374,7 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        {loading ? (
+        {showSkeleton ? (
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
             {[1, 2, 3, 4].map((n) => (
               <div

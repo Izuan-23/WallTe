@@ -48,26 +48,38 @@ export function mergeDeltas(...maps: Map<string, number>[]): Map<string, number>
 }
 
 /**
- * Atomically applies account balance deltas inside an active Prisma transaction,
- * verifying every account belongs to userId and rounding to 2 decimal places.
+ * Atomically applies account balance deltas inside an active Prisma transaction.
+ * Batches account lookups into a single query and executes updates in parallel.
  */
 export async function applyBalanceDeltas(
   tx: Prisma.TransactionClient,
   userId: string,
   deltas: Map<string, number>
 ): Promise<void> {
-  for (const [accountId, delta] of deltas.entries()) {
-    if (delta === 0) continue;
-    const account = await tx.account.findFirst({
-      where: { id: accountId, userId },
-    });
-    if (!account) {
+  const entries = Array.from(deltas.entries()).filter(([, delta]) => delta !== 0);
+  if (entries.length === 0) return;
+
+  const accountIds = entries.map(([id]) => id);
+  const accounts = await tx.account.findMany({
+    where: { id: { in: accountIds }, userId },
+    select: { id: true, balance: true },
+  });
+
+  const accountMap = new Map(accounts.map((a) => [a.id, a.balance]));
+
+  for (const [accountId] of entries) {
+    if (!accountMap.has(accountId)) {
       throw new Error(`Account not found: ${accountId}`);
     }
-    const nextBalance = roundMoney(account.balance + delta);
-    await tx.account.update({
-      where: { id: account.id },
-      data: { balance: nextBalance },
-    });
   }
+
+  await Promise.all(
+    entries.map(([accountId, delta]) =>
+      tx.account.update({
+        where: { id: accountId },
+        data: { balance: roundMoney(accountMap.get(accountId)! + delta) },
+        select: { id: true },
+      })
+    )
+  );
 }

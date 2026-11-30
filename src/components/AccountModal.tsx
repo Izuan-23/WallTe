@@ -8,6 +8,7 @@ import {
   COLOR_SWATCHES,
   DynamicIcon,
 } from "@/lib/icons";
+import type { AccountDTO } from "@/lib/types";
 
 const ACCOUNT_TYPES = [
   { value: "BANK", label: "Bank" },
@@ -19,9 +20,12 @@ const ACCOUNT_TYPES = [
 
 export function AccountModal() {
   const {
+    accounts,
     accountModalOpen,
     editingAccount,
     closeAccountModal,
+    optimisticSaveAccount,
+    optimisticDeleteAccount,
     triggerRefresh,
     showToast,
   } = useApp();
@@ -62,7 +66,8 @@ export function AccountModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
       setError("Account name is required");
       return;
     }
@@ -73,18 +78,39 @@ export function AccountModal() {
       return;
     }
 
-    setSaving(true);
+    const prevEditing = editingAccount;
+    const optimisticAccount: AccountDTO = {
+      id: prevEditing?.id ?? `temp-${Date.now()}`,
+      name: trimmedName,
+      type,
+      balance: Math.round((parsedBal + Number.EPSILON) * 100) / 100,
+      color,
+      icon,
+      isArchived: prevEditing?.isArchived ?? false,
+      includeInTotal,
+    };
+
+    // Optimistically update UI & close modal immediately
+    optimisticSaveAccount(optimisticAccount);
+    closeAccountModal();
+    showToast(
+      prevEditing
+        ? `Updated "${trimmedName}"`
+        : `Added account "${trimmedName}"`,
+      "success"
+    );
+
     try {
-      const url = editingAccount
-        ? `/api/accounts/${editingAccount.id}`
+      const url = prevEditing
+        ? `/api/accounts/${prevEditing.id}`
         : "/api/accounts";
-      const method = editingAccount ? "PATCH" : "POST";
+      const method = prevEditing ? "PATCH" : "POST";
 
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim(),
+          name: trimmedName,
           type,
           balance: parsedBal,
           color,
@@ -95,39 +121,49 @@ export function AccountModal() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save account");
 
+      if (data.account) {
+        optimisticSaveAccount(data.account);
+      }
+      triggerRefresh();
+    } catch (err) {
       showToast(
-        editingAccount
-          ? `Updated "${name.trim()}"`
-          : `Added account "${name.trim()}"`,
-        "success"
+        err instanceof Error ? err.message : "Failed to save account — reverted",
+        "error"
       );
       triggerRefresh();
-      closeAccountModal();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save account");
-    } finally {
-      setSaving(false);
     }
   };
 
   const handleDelete = async () => {
     if (!editingAccount) return;
+    if (accounts.length <= 1) {
+      setError("You must keep at least one active account");
+      return;
+    }
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
+
+    const target = editingAccount;
     setSaving(true);
+    optimisticDeleteAccount(target.id);
+    closeAccountModal();
+    showToast(`Deleted "${target.name}"`, "info");
+
     try {
-      const res = await fetch(`/api/accounts/${editingAccount.id}`, {
+      const res = await fetch(`/api/accounts/${target.id}`, {
         method: "DELETE",
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to delete account");
-      showToast(`Deleted "${editingAccount.name}"`, "info");
       triggerRefresh();
-      closeAccountModal();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete");
+      showToast(
+        err instanceof Error ? err.message : "Failed to delete account — reverted",
+        "error"
+      );
+      triggerRefresh();
     } finally {
       setSaving(false);
     }
@@ -135,7 +171,7 @@ export function AccountModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs animate-backdrop-in"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeAccountModal();
       }}
@@ -148,7 +184,7 @@ export function AccountModal() {
           <button
             type="button"
             onClick={closeAccountModal}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -179,7 +215,7 @@ export function AccountModal() {
                   key={t.value}
                   type="button"
                   onClick={() => setType(t.value)}
-                  className={`py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                  className={`py-2 rounded-xl text-xs font-semibold border transition-colors duration-150 cursor-pointer ${
                     type === t.value
                       ? "bg-emerald-600 text-white border-emerald-600"
                       : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
@@ -215,7 +251,7 @@ export function AccountModal() {
                   key={ic}
                   type="button"
                   onClick={() => setIcon(ic)}
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-all cursor-pointer ${
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-colors duration-150 cursor-pointer ${
                     icon === ic
                       ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600"
                       : "border-slate-200 dark:border-slate-800 text-slate-500"
@@ -237,8 +273,10 @@ export function AccountModal() {
                   key={swatch}
                   type="button"
                   onClick={() => setColor(swatch)}
-                  className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${
-                    color === swatch ? "scale-125 ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900" : ""
+                  className={`w-7 h-7 rounded-full transition-transform duration-150 cursor-pointer ${
+                    color === swatch
+                      ? "scale-125 ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900"
+                      : ""
                   }`}
                   style={{ backgroundColor: swatch }}
                   aria-label={`Select color ${swatch}`}
@@ -265,14 +303,14 @@ export function AccountModal() {
               aria-checked={includeInTotal}
               aria-label="Include in total balance"
               onClick={() => setIncludeInTotal((v) => !v)}
-              className={`relative shrink-0 w-12 h-7 rounded-full transition-colors cursor-pointer ${
+              className={`relative shrink-0 w-12 h-7 rounded-full transition-colors duration-150 cursor-pointer ${
                 includeInTotal
                   ? "bg-emerald-600"
                   : "bg-slate-300 dark:bg-slate-700"
               }`}
             >
               <span
-                className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform duration-150 ${
                   includeInTotal ? "translate-x-5" : "translate-x-0"
                 }`}
               />
@@ -291,7 +329,7 @@ export function AccountModal() {
                 type="button"
                 onClick={handleDelete}
                 disabled={saving}
-                className={`px-4 py-3 rounded-2xl text-sm font-bold flex items-center gap-1.5 cursor-pointer ${
+                className={`px-4 py-3 rounded-2xl text-sm font-bold flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   confirmDelete
                     ? "bg-rose-600 text-white"
                     : "bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400"
@@ -304,7 +342,7 @@ export function AccountModal() {
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-md flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              className="flex-1 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-md flex items-center justify-center gap-2 transition-[transform,background-color] duration-150 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
             >
               {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {editingAccount ? "Save Account" : "Create Account"}

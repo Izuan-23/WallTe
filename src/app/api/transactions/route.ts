@@ -11,7 +11,17 @@ export const dynamic = "force-dynamic";
 
 const VALID_TYPES: TransactionType[] = ["EXPENSE", "INCOME", "TRANSFER"];
 
-const TRANSACTION_INCLUDE = {
+const TRANSACTION_SELECT = {
+  id: true,
+  amount: true,
+  type: true,
+  merchant: true,
+  note: true,
+  date: true,
+  source: true,
+  accountId: true,
+  toAccountId: true,
+  categoryId: true,
   account: {
     select: { id: true, name: true, color: true, icon: true, type: true },
   },
@@ -21,7 +31,7 @@ const TRANSACTION_INCLUDE = {
   category: {
     select: { id: true, name: true, color: true, icon: true, type: true },
   },
-};
+} as const;
 
 export async function GET(request: NextRequest) {
   const { user, error } = await requireAuthUser();
@@ -93,7 +103,7 @@ export async function GET(request: NextRequest) {
       where,
       take,
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
-      include: TRANSACTION_INCLUDE,
+      select: TRANSACTION_SELECT,
     });
 
     let totalExpense = 0;
@@ -230,7 +240,7 @@ export async function POST(request: NextRequest) {
             toAccountId,
             categoryId,
           },
-          include: TRANSACTION_INCLUDE,
+          select: TRANSACTION_SELECT,
         });
       },
       { maxWait: 10000, timeout: 15000 }
